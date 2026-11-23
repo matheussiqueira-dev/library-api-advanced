@@ -3,6 +3,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
+from app.core.csv_export import books_to_csv
 from app.core.database import get_db
 from app.core.isbn import is_valid_isbn, normalize_isbn
 from app.core.rate_limit import lookup_limiter, rate_limited, write_limiter
@@ -59,6 +61,45 @@ async def read_books(
     )
     response.headers["X-Total-Count"] = str(total)
     return books
+
+
+@router.get(
+    "/export.csv",
+    response_class=Response,
+    responses={200: {"content": {"text/csv": {}}, "description": "Catalog as CSV"}},
+)
+async def export_books_csv(
+    q: str | None = Query(None, min_length=1, max_length=100, description="Search in title/author"),
+    author: str | None = Query(None, min_length=1, max_length=100),
+    year: int | None = Query(None, ge=1000, le=2100),
+    year_min: int | None = Query(None, ge=1000, le=2100),
+    year_max: int | None = Query(None, ge=1000, le=2100),
+    sort: Literal["title", "author", "year", "created_at"] = "created_at",
+    order: Literal["asc", "desc"] = "desc",
+    service: BookService = Depends(get_book_service),
+) -> Response:
+    """Export the filtered catalog as CSV (bounded by the catalog limit)."""
+    if year_min is not None and year_max is not None and year_min > year_max:
+        raise HTTPException(status_code=400, detail="year_min cannot be greater than year_max")
+    books, total = await service.get_books(
+        skip=0,
+        limit=settings.DEMO_MAX_BOOKS,
+        q=q,
+        author=author,
+        year=year,
+        year_min=year_min,
+        year_max=year_max,
+        sort=sort,
+        order=order,
+    )
+    return Response(
+        content=books_to_csv(books),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="books.csv"',
+            "X-Total-Count": str(total),
+        },
+    )
 
 
 @router.get(
