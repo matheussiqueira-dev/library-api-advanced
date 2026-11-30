@@ -27,6 +27,7 @@ Além do CRUD, o projeto integra a OpenLibrary (com cache e rate limit), separa 
 - **Busca de metadados por ISBN** na OpenLibrary, com cache em memória e rate limit próprio.
 - **Busca com filtros** por texto (título/autor), autor, ano ou intervalo de anos, com paginação.
 - **Exportação em CSV** em `GET /api/v1/books/export.csv`, com os mesmos filtros e ordenação da listagem, limitada a `DEMO_MAX_BOOKS` linhas; células que começam com `=`, `+`, `-`, `@`, tab ou retorno de carro recebem um apóstrofo para não serem avaliadas como fórmula em planilhas (ver `tests/test_export.py`).
+- **GET condicional** em `GET /api/v1/books/{id}`: a resposta traz `ETag` (SHA-256 do JSON) e `Cache-Control: no-cache`; com `If-None-Match` igual, a API responde `304` sem corpo (ver `tests/test_etag.py`).
 - **Indicadores do acervo** na interface: total de livros, ano mais recente e livros com ISBN (calculados no navegador a partir da página carregada).
 - **Interface escura e responsiva**, com estados de carregamento e mensagens de retorno.
 - **Documentação da API** em `/docs` (Swagger UI) e `/redoc`.

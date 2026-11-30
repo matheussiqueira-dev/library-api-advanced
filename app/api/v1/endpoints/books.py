@@ -1,11 +1,12 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.csv_export import books_to_csv
 from app.core.database import get_db
+from app.core.etag import compute_etag, if_none_match_matches
 from app.core.isbn import is_valid_isbn, normalize_isbn
 from app.core.rate_limit import lookup_limiter, rate_limited, write_limiter
 from app.core.security import ensure_writes_enabled
@@ -124,12 +125,26 @@ async def lookup_isbn(
     return data
 
 
-@router.get("/{book_id}", response_model=BookResponse)
-async def read_book(book_id: int, service: BookService = Depends(get_book_service)):
+@router.get(
+    "/{book_id}",
+    response_model=BookResponse,
+    responses={304: {"description": "Not modified (If-None-Match matched the ETag)"}},
+)
+async def read_book(
+    book_id: int,
+    if_none_match: str | None = Header(None),
+    service: BookService = Depends(get_book_service),
+) -> Response:
     book = await service.get_book(book_id)
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
-    return book
+    body = BookResponse.model_validate(book).model_dump_json().encode()
+    etag = compute_etag(body)
+    # no-cache: clients may store the response but must revalidate with the ETag.
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    if if_none_match_matches(if_none_match, etag):
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    return Response(content=body, media_type="application/json", headers=headers)
 
 
 @router.put("/{book_id}", response_model=BookResponse, dependencies=WRITE_GUARDS)
