@@ -1,21 +1,21 @@
 # Plano de Evolução — library-api-advanced
 
-> Documento vivo, revisado semanalmente. Última revisão: 2026-11-23.
+> Documento vivo, revisado semanalmente. Última revisão: 2026-11-30.
 > Regra central: nenhuma mudança entra sem estar ligada a um objetivo desta página e sem manter ou melhorar as métricas da seção 2.
 
 ## 1. Identidade do projeto
 
 - **Propósito:** "Library Studio": API e interface web de referência para gestão de acervo bibliográfico (CRUD de livros, busca com filtros, estatísticas e preenchimento de metadados por ISBN via OpenLibrary), publicada como demo do portfólio.
 - **Tipo:** API REST (FastAPI) com frontend server-rendered (Jinja2 + JavaScript vanilla), em uma Function Python na Vercel.
-- **Stack:** Python 3.12 (`.python-version`), FastAPI 0.143.0 (Starlette 1.7.0), Pydantic 2.14.4, pydantic-settings 2.16.3, SQLAlchemy 2.0.57 async + aiosqlite 0.22.1, Alembic 1.20.1, uvicorn 0.54.0, Jinja2 3.1.6, httpx 0.27.0, python-dotenv 1.2.4; dev (`requirements-dev.txt`): pytest 9.2.0 + pytest-asyncio 1.5.0, pytest-cov 7.1.0, ruff 0.17.6 (`ruff.toml`), mypy 2.4.1 (`mypy.ini`, plugin do Pydantic). Frontend com Lucide 1.48.0 (SRI) e ReDoc 2.5.4.
+- **Stack:** Python 3.12 (`.python-version`), FastAPI 0.143.0 (Starlette 1.7.0), Pydantic 2.14.4, pydantic-settings 2.16.3, SQLAlchemy 2.0.57 async + aiosqlite 0.22.1, Alembic 1.20.1, uvicorn 0.55.0, Jinja2 3.1.6, httpx 0.27.0, python-dotenv 1.2.4; dev (`requirements-dev.txt`): pytest 9.2.0 + pytest-asyncio 1.5.0, pytest-cov 7.1.0, ruff 0.17.6 (`ruff.toml`), mypy 2.4.1 (`mypy.ini`, plugin do Pydantic). Frontend com Lucide 1.48.0 (SRI) e ReDoc 2.5.4.
 - **Gerenciador de pacotes:** pip com `requirements.txt` (runtime, instalado pela Function) e `requirements-dev.txt` (runtime + testes e lint), sem lock de hashes.
 - **Deploy:** Vercel, preset FastAPI (entrypoint `app/main.py`), `vercel.json` só exclui testes e arquivos de desenvolvimento do bundle; produção em https://library-api-advanced.vercel.app. CI do GitHub só sob demanda (`workflow_dispatch`) desde 2026-11-06, por decisão FinOps do dono. Sem `DATABASE_URL`, usa SQLite efêmero em `/tmp` com seed.
 - **Estrutura:**
   - `app/api/v1/` — rotas (`endpoints/books.py`, `router.py`);
-  - `app/core/` — config, banco, ISBN, exportação CSV (`csv_export.py`), cache, rate limit, headers de segurança, logging;
+  - `app/core/` — config, banco, ISBN, exportação CSV (`csv_export.py`), ETag (`etag.py`), cache, rate limit, headers de segurança, logging;
   - `app/models/`, `app/schemas/`, `app/repositories/`, `app/services/` — camadas de dados, DTOs, repositório e regras (inclui `demo_seed.py`);
   - `app/web/` — `templates/index.html`, `static/app.js`, `static/styles.css`;
-  - `tests/` — pytest (`test_books.py`, `test_export.py`, `test_security.py`, `test_demo_mode.py`, `conftest.py` com SQLite temporário e OpenLibrary simulada);
+  - `tests/` — pytest (`test_books.py`, `test_export.py`, `test_security.py`, `test_demo_mode.py`, `test_etag.py`, `conftest.py` com SQLite temporário e OpenLibrary simulada);
   - `alembic/` — migrações (`versions/0001_create_books_table.py`, testada em `tests/test_migrations.py`).
 - **Comandos:** install `python -m venv .venv && pip install -r requirements.txt` · dev `uvicorn app.main:app --reload` · lint `ruff check . && ruff format --check .` · typecheck `mypy app` · test `pytest` (instalar `requirements-dev.txt`) · build não se aplica (`python -c "import app.main"` como verificação de import).
 
@@ -23,17 +23,18 @@
 
 | Verificação | Comando | Resultado | Data |
 | --- | --- | --- | --- |
-| Instalação | `python3.12 -m venv .venv && pip install -r requirements-dev.txt` | PASS (Python 3.12.3); `pip check` limpo | 2026-11-23 |
-| Lint | `ruff check .` · `ruff format --check .` | 0 achados · 30 arquivos formatados | 2026-11-23 |
-| Typecheck | `mypy app` (`mypy.ini`) | 0 erros em 18 arquivos | 2026-11-23 |
-| Testes | `pytest -q -p no:cacheprovider` (também com `-W error::DeprecationWarning`) | 80 passando / 0 falhando (+2 de migração incluídos) | 2026-11-23 |
-| Cobertura | `pytest --cov=app --cov-fail-under=90` (gate no CI) | 98,07% total (622 statements, 12 sem cobertura) | 2026-11-23 |
+| Instalação | `python3.12 -m venv .venv && pip install -r requirements-dev.txt` | PASS (Python 3.12.3); `pip check` limpo | 2026-11-30 |
+| Lint | `ruff check .` · `ruff format --check .` | 0 achados · 32 arquivos formatados | 2026-11-30 |
+| Typecheck | `mypy app` (`mypy.ini`) | 0 erros em 19 arquivos | 2026-11-30 |
+| Testes | `pytest -q -p no:cacheprovider` (também com `-W error::DeprecationWarning`) | 93 passando / 0 falhando (+2 de migração incluídos) | 2026-11-30 |
+| Cobertura | `pytest --cov=app --cov-fail-under=90` (gate no CI) | 98,13% total (642 statements, 12 sem cobertura) | 2026-11-30 |
 | Latência local | `uvicorn` + cliente `httpx` sequencial, 500 requisições após 20 de aquecimento, SQLite com seed de 14 livros (x86_64, 2 vCPU) | `GET /api/v1/books/` p50 3,35 ms · p95 4,56 ms; `?search=a` p95 4,17 ms; `/lookup` não medido (depende da OpenLibrary real); não remedido neste ciclo | 2026-11-16 |
-| Build | `python -c "import app.main"` + `uvicorn` local | import OK; `/health` 200 e `GET /api/v1/books/export.csv` 200 (`text/csv`, headers de segurança presentes) | 2026-11-23 |
-| Vulnerabilidades (audit) | `pip-audit -r requirements.txt` · `pip-audit -r requirements-dev.txt` (2.10.1) | runtime: 0 · dev: 0 | 2026-11-23 |
-| CI no GitHub | API do GitHub (Actions) | workflow `CI` só sob demanda, nenhum run manual no ciclo; últimos runs (Dependabot, `13c7a83`) verdes; PRs #10 e #11 do Dependabot abertos (#8 e #9 fechados) | 2026-11-23 |
+| Build | `python -c "import app.main"` + `uvicorn` local | import OK; `/health` 200 e `GET /api/v1/books/export.csv` 200 (`text/csv`, headers de segurança presentes); `GET /api/v1/books/{id}` com `ETag` e `304` coberto por teste | 2026-11-30 |
+| Vulnerabilidades (audit) | `pip-audit -r requirements.txt` · `pip-audit -r requirements-dev.txt` (2.10.1) | runtime: 0 · dev: 0 | 2026-11-30 |
+| CI no GitHub | API do GitHub (Actions) | workflow `CI` só sob demanda, nenhum run manual no ciclo; PRs #10 e #11 do Dependabot seguem abertos | 2026-11-30 |
 
 Observações:
+- 2026-11-30: uvicorn 0.55.0 (B18). F3 implementada em parte: `ETag` forte (SHA-256 do JSON) e `304` com `If-None-Match` em `GET /api/v1/books/{id}`, com `Cache-Control: no-cache`; a paginação por cursor fica como F6. Starlette CVE-2026-48710 segue sem achado do `pip-audit` para 1.7.0. Smoke local: `/health` 200; o banco local criado pelo `uvicorn` foi removido.
 - 2026-11-23: patches pydantic 2.14.4 e ruff 0.17.6 aplicados (B17). F2 (exportação CSV) implementada com neutralização de fórmulas (OWASP CSV Injection) e 11 testes novos. O PR #11 do Dependabot (grupo `python`, 4 updates) substitui o #9; o #10 (`aiofiles` 25) segue aberto; decisão continua com o dono (seção 9).
 - 2026-11-16: B15 aplicado em três grupos (dev, banco/servidor, Pydantic); SQLAlchemy ficou na linha 2.0 (2.0.57). O pytest-asyncio 1.5.0 avisa quando `asyncio_default_fixture_loop_scope` não está definido; fixado em `function` (comportamento atual). O PR #9 do Dependabot agrupa 12 updates, incluindo SQLAlchemy 2.1 e `httpx` 0.28, que estão na seção 9; o PR #10 sobe `aiofiles` para 25 (mesma decisão).
 - 2026-11-09: produção segue não verificada (o proxy do ambiente bloqueia `*.vercel.app`; `curl` sem resposta). Pins de fevereiro ainda desatualizados (uvicorn 0.54.0, SQLAlchemy 2.0.27, alembic 1.13.1, pydantic-settings 2.2.1 etc.), sem advisories: virou o B15.
@@ -93,12 +94,18 @@ Observações:
 - [x] **B15 (P2, O1)** (2026-11-16, `eb42bd6` dev, `166f549` banco/servidor, `13ac009` Pydantic; SQLAlchemy 2.0.57, ainda na linha 2.0) Atualizar pins antigos dentro da major (`uvicorn` 0.27 → 0.54, `aiosqlite` 0.19 → 0.22, `alembic` 1.13 → 1.20, `pydantic-settings` 2.2 → 2.16, `greenlet`, `ruff` 0.17.4, `pytest` 9.2.0), um grupo por vez — suíte, mypy e teste de migração verdes; `pip-audit` 0. FastAPI/Starlette, `httpx` 0.28, SQLAlchemy 2.1 e `aiofiles` 25 ficam para decisão (seção 9).
 - [ ] **B16 (P2, O5)** Decidir os PRs do Dependabot (2026-11-23: #8 e #9 já fechados; abertos #10 `aiofiles` 25 e #11, grupo `python` com 4 updates que inclui as subidas da seção 9) — PRs fechados ou mergeados com motivo; suíte verde.
 - [x] **B17 (P3, O1)** (2026-11-23, `e371607`) Manter patches da mesma minor atualizados (pydantic 2.14.3 → 2.14.4, ruff 0.17.5 → 0.17.6) — suíte, mypy e `pip-audit` verdes.
+- [x] **B18 (P3, O1)** (2026-11-30, `41bc52f`) uvicorn 0.54.0 → 0.55.0 — suíte com `-W error::DeprecationWarning`, `pip check` e `pip-audit` verdes.
+- [x] **B19 (P3, O4)** (2026-11-30, `fd88c90`; F3 parcial) `ETag` e GET condicional em `GET /api/v1/books/{id}` — 200 com `ETag` e `Cache-Control: no-cache`; `304` sem corpo quando `If-None-Match` casa (comparação fraca, `*` e lista); tag muda após `PUT`; 404 sem `ETag`; 13 testes novos.
 - [x] **B12 (P3, O4)** (2026-11-16, sem commit de código; números na seção 2 e na seção 10; `/lookup` não medido para não chamar a OpenLibrary real) Medir latência local com `httpx.AsyncClient` em loop e registrar p95 — números na seção 10, sem afirmar desempenho no README sem essa medição.
 
 ## 7. Radar técnico
 
 | Data | Item | Fonte | Veredito (adotar / avaliar / descartar) | Motivo |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 | RFC 9110 (ETag, If-None-Match com comparação fraca, 304) | https://www.rfc-editor.org/rfc/rfc9110#name-if-none-match | adotado (`fd88c90`) | Base da F3 parcial (O4). |
+| 2026-11-30 | uvicorn 0.55.0 | https://pypi.org/project/uvicorn/ | adotado (`41bc52f`) | Minor 0.x sem quebra para o uso do projeto; suíte verde. |
+| 2026-11-30 | FastAPI 0.164/0.165 (limites configuráveis de corpo e formulário) | https://fastapi.tiangolo.com/release-notes/ | monitorar | Poderia substituir o limite de corpo próprio; subida segue na seção 9. |
+| 2026-11-30 | Starlette CVE-2026-48710 | https://nvd.nist.gov/vuln/detail/CVE-2026-48710 | monitorar | `pip-audit` segue sem achado para 1.7.0. |
 | 2026-11-23 | pydantic 2.14.4 / ruff 0.17.6 (patches) | https://pydantic.dev/docs/validation/latest/get-started/changelog/ | adotado (`e371607`) | Patch sem mudança de API; suíte e mypy verdes (B17). |
 | 2026-11-23 | OWASP CSV Injection (prefixar `'` em células iniciadas por `=`, `+`, `-`, `@`, tab, CR) | https://owasp.org/www-community/attacks/CSV_Injection | adotado (`8b0d11f`) | Requisito de segurança da F2: o acervo é editável publicamente. |
 | 2026-11-23 | Starlette CVE-2026-48710 (validação do header Host) | https://nvd.nist.gov/vuln/detail/cve-2026-48710 | monitorar | `pip-audit` sem achados para Starlette 1.7.0; reavaliar se o banco de advisories mudar. |
@@ -127,7 +134,8 @@ Observações:
 | --- | --- | --- | --- | --- |
 | F1 | Empréstimos (entidade `Loan`, prazo, devolução, atraso) | Regra de negócio real além de CRUD; demonstra transações e estados | médio (schema novo + migração) | proposta |
 | F2 | Exportar acervo em CSV | Reuso em planilha; demonstra streaming de resposta | baixo | implementada (2026-11-23, `8b0d11f`; resposta em memória limitada a `DEMO_MAX_BOOKS`, sem streaming) |
-| F3 | Paginação por cursor e ETag em `GET /books` | Demonstra boas práticas de API e cache HTTP | baixo | proposta |
+| F3 | Paginação por cursor e ETag em `GET /books` | Demonstra boas práticas de API e cache HTTP | baixo | implementada em parte (2026-11-30, `fd88c90`: ETag no detalhe; cursor virou F6) |
+| F6 | Paginação por cursor em `GET /books` | Paginação estável com inserções concorrentes | baixo | proposta |
 | F4 | Busca textual (FTS5 no SQLite / `tsvector` no Postgres) | Busca por relevância; demonstra índices | médio (depende do banco escolhido) | proposta |
 | F5 | Auditoria de alterações (quem/quando, sem PII) | Rastreabilidade; demonstra modelagem de eventos | médio | proposta |
 
@@ -151,3 +159,4 @@ Observações:
 | 2026-11-09 | CI virou sob demanda (`0e3d4b6`), sem run nos pushes; produção segue não verificável daqui; pins de fevereiro sem advisories | `6d7bd7e` feat (migração inicial + teste, B8), `9fc0cd2` ci (SHA + Dependabot, B11), `5dd2ec6` docs (README, B10); docs | testes 67 → 69; cobertura 98% → 97,97% (mesmos 12 statements sem cobertura; arredondamento); ruff/mypy 0; audit 0 | B15, B6 (produção). Nenhuma feature neste ciclo |
 | 2026-11-16 | Suíte verde; CI sob demanda, sem run; 3 PRs do Dependabot abertos (#8–#10); produção segue não verificável daqui | `eb42bd6`, `166f549`, `13ac009` chore (deps, B15); B12 medido sem código; docs | testes 69 mantidos; cobertura 97,97% mantida; ruff/mypy 0; audit 0; pins desatualizados na major 9 → 0 (restam FastAPI/Starlette e majors da seção 9); latência não medida → p95 4,56 ms | B16 (PRs do Dependabot), B6 (produção). Nenhuma feature neste ciclo (F2/F3 seguem propostas) |
 | 2026-11-23 | Suíte verde; CI sob demanda, sem run; PRs #10 e #11 do Dependabot abertos; produção segue não verificável daqui (proxy bloqueia `*.vercel.app`) | `e371607` chore (deps, B17), `8b0d11f` feat (F2, exportação CSV); docs | testes 69 → 80; cobertura 97,97% → 98,07%; ruff/mypy 0; audit 0 | B16 (PRs do Dependabot, decisão do dono), B6 (produção). F3 segue proposta |
+| 2026-11-30 | Suíte verde; CI sob demanda, sem run; PRs #10 e #11 do Dependabot abertos; produção segue não verificável daqui | `41bc52f` chore (uvicorn, B18), `fd88c90` feat (ETag, B19/F3 parcial); docs | testes 80 → 93; cobertura 98,07% → 98,13%; ruff/mypy 0; audit 0 | B16 (PRs do Dependabot, decisão do dono), B6 (produção). F6 proposta |
