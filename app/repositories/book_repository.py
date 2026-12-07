@@ -55,13 +55,17 @@ class BookRepository(BaseRepository[Book]):
             "created_at": Book.created_at,
         }
         sort_column = sort_map.get(sort, Book.created_at)
-        order_by = sort_column.asc() if order == "asc" else sort_column.desc()
+        # The primary key breaks ties so offset pages never repeat or skip rows.
+        if order == "asc":
+            order_by = (sort_column.asc(), Book.id.asc())
+        else:
+            order_by = (sort_column.desc(), Book.id.desc())
 
         # Query
         stmt = select(Book)
         if conditions:
             stmt = stmt.where(*conditions)
-        stmt = stmt.order_by(order_by).offset(skip).limit(limit)
+        stmt = stmt.order_by(*order_by).offset(skip).limit(limit)
 
         result = await self.db.execute(stmt)
         return list(result.scalars().all()), int(total or 0)

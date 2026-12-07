@@ -73,6 +73,25 @@ async def test_year_range_must_be_ordered(client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("order", ["asc", "desc"])
+async def test_pages_are_stable_when_sort_values_tie(client, make_book, order):
+    ids = []
+    for index in range(5):
+        created = await client.post(BOOKS, json=make_book(title=f"Tie {index}", year=2000))
+        ids.append(created.json()["id"])
+
+    seen = []
+    for skip in (0, 2, 4):
+        response = await client.get(
+            BOOKS, params={"sort": "year", "order": order, "skip": skip, "limit": 2}
+        )
+        assert response.status_code == 200
+        seen.extend(book["id"] for book in response.json())
+
+    assert seen == sorted(ids, reverse=order == "desc")
+
+
+@pytest.mark.asyncio
 async def test_html_in_title_is_stored_verbatim(client, make_book):
     # The UI renders with textContent; the API must return the raw string untouched.
     payload = "<img src=x onerror=alert(1)>"
