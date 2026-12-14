@@ -1,6 +1,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Response, status
+from pydantic import TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -17,6 +18,7 @@ router = APIRouter()
 
 # Public demo: every mutation goes through the kill switch and a per-IP budget.
 WRITE_GUARDS = [Depends(ensure_writes_enabled), Depends(rate_limited(write_limiter))]
+_BOOK_LIST = TypeAdapter(list[BookResponse])
 
 
 async def get_book_service(db: AsyncSession = Depends(get_db)) -> BookService:
@@ -33,9 +35,12 @@ async def create_book(book_in: BookCreate, service: BookService = Depends(get_bo
     return await service.create_book(book_in)
 
 
-@router.get("/", response_model=list[BookResponse])
+@router.get(
+    "/",
+    response_model=list[BookResponse],
+    responses={304: {"description": "Not modified (If-None-Match matched the ETag)"}},
+)
 async def read_books(
-    response: Response,
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     q: str | None = Query(None, min_length=1, max_length=100, description="Search in title/author"),
@@ -45,8 +50,9 @@ async def read_books(
     year_max: int | None = Query(None, ge=1000, le=2100),
     sort: Literal["title", "author", "year", "created_at"] = "created_at",
     order: Literal["asc", "desc"] = "desc",
+    if_none_match: str | None = Header(None),
     service: BookService = Depends(get_book_service),
-):
+) -> Response:
     if year_min is not None and year_max is not None and year_min > year_max:
         raise HTTPException(status_code=400, detail="year_min cannot be greater than year_max")
     books, total = await service.get_books(
@@ -60,8 +66,14 @@ async def read_books(
         sort=sort,
         order=order,
     )
-    response.headers["X-Total-Count"] = str(total)
-    return books
+    body = _BOOK_LIST.dump_json([BookResponse.model_validate(book) for book in books])
+    # The total travels in a header, so it is part of the validator too: a book added
+    # outside the current page changes X-Total-Count without changing the body.
+    etag = compute_etag(body + b"\n" + str(total).encode())
+    headers = {"ETag": etag, "Cache-Control": "no-cache", "X-Total-Count": str(total)}
+    if if_none_match_matches(if_none_match, etag):
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    return Response(content=body, media_type="application/json", headers=headers)
 
 
 @router.get(

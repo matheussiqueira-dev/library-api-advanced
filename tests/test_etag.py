@@ -78,3 +78,48 @@ async def test_missing_book_has_no_etag(client):
 
     assert response.status_code == 404
     assert "etag" not in response.headers
+
+
+@pytest.mark.asyncio
+async def test_list_books_returns_etag_and_304_when_unchanged(client, make_book):
+    await client.post(BOOKS, json=make_book(title="Dom Casmurro"))
+    first = await client.get(BOOKS, params={"limit": 5})
+
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "no-cache"
+    etag = first.headers["etag"]
+
+    second = await client.get(BOOKS, params={"limit": 5}, headers={"If-None-Match": etag})
+
+    assert second.status_code == 304
+    assert second.content == b""
+    assert second.headers["etag"] == etag
+    assert second.headers["x-total-count"] == first.headers["x-total-count"]
+
+
+@pytest.mark.asyncio
+async def test_list_etag_changes_when_total_changes_outside_page(client, make_book):
+    await client.post(BOOKS, json=make_book(title="A", year=1900))
+    params = {"limit": 1, "sort": "year", "order": "asc"}
+    before = await client.get(BOOKS, params=params)
+
+    await client.post(BOOKS, json=make_book(title="B", year=2000))
+    after = await client.get(
+        BOOKS, params=params, headers={"If-None-Match": before.headers["etag"]}
+    )
+
+    assert after.status_code == 200
+    assert after.json() == before.json()
+    assert int(after.headers["x-total-count"]) == int(before.headers["x-total-count"]) + 1
+    assert after.headers["etag"] != before.headers["etag"]
+
+
+@pytest.mark.asyncio
+async def test_list_etag_differs_between_queries(client, make_book):
+    await client.post(BOOKS, json=make_book(title="Memorias", author="Machado"))
+    await client.post(BOOKS, json=make_book(title="Vidas Secas", author="Graciliano"))
+
+    asc = await client.get(BOOKS, params={"sort": "title", "order": "asc"})
+    desc = await client.get(BOOKS, params={"sort": "title", "order": "desc"})
+
+    assert asc.headers["etag"] != desc.headers["etag"]
